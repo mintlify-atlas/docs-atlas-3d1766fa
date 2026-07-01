@@ -1,7 +1,7 @@
 ---
 title: "Registering and ingesting document folders in Sherpa"
 sidebarTitle: "Ingest"
-description: "Register a local or network directory as a Sherpa world, run the ingest pipeline, and manage re-ingests. Each registered folder becomes one knowledge graph and one search index."
+description: "Register a folder as a Sherpa world, run the ingest pipeline, and manage re-ingests. Each world maps to one Neo4j knowledge graph and one search index."
 ---
 
 The Ingest screen is where administrators register document folders and kick off the pipeline that transforms raw files into a searchable knowledge graph. Sherpa models its storage as a **mirror of the filesystem**: the structure you place on disk is the structure that becomes searchable — nothing is reorganised automatically, and nothing changes until you explicitly run an ingest. All ingest operations require the `admin` role when authentication is enabled.
@@ -67,7 +67,7 @@ The Neo4j rebuild is **atomic per world**: all nodes and edges for the world are
 
 ## Ingest history
 
-To review past runs, call `GET /ingest/runs` (optionally with `?version={world_id}` to filter by world). Each entry includes the world ID, start and end timestamps, final status (`ok`, `failed`, `partial`), ledger document count, and any warning flags.
+To review past runs, call `GET /ingest/runs` (optionally with `?version={world_id}` to filter by world). Each entry includes the world ID, timestamps, final status (`auto_published`, `auto_published_with_flags`, or `failed`), ledger document count, and any warning flags.
 
 ```bash
 GET /ingest/runs?version=my-world

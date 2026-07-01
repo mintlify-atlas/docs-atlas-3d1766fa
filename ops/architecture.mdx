@@ -1,7 +1,7 @@
 ---
 title: "Sherpa architecture: stores, agents, and the ingest pipeline"
 sidebarTitle: "Architecture"
-description: "How Sherpa's components fit together: FastAPI on the host, Docker stores (PostgreSQL, Neo4j, Elasticsearch), AI agents, and the directory-mirror ingest model."
+description: "Sherpa component map: FastAPI on the host, Docker stores (PostgreSQL, Neo4j, Elasticsearch), AI agents, and the directory-mirror ingest pipeline."
 ---
 
 Sherpa is built around a deliberate split: the three data stores run in Docker containers for reproducibility and isolation, while every part of the application core runs directly on the host. Understanding this boundary — and why it exists — is the key to understanding how Sherpa is deployed, extended, and operated.

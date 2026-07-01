@@ -1,7 +1,7 @@
 ---
-title: "Deploy Sherpa to a production server"
+title: "Sherpa production deploy: tarball, systemd unit, and Make"
 sidebarTitle: "Deploy"
-description: "Step-by-step production deployment of Sherpa on Linux: install Python dependencies, configure systemd, set environment variables, and run the production health check."
+description: "Deploy Sherpa on Linux: build the release tarball, install under /opt/sherpa, configure the systemd unit, and verify with the preflight check."
 ---
 
 Sherpa ships as a single release tarball containing the application core, scripts, and configuration templates. The stores (PostgreSQL, Neo4j, Elasticsearch) are managed by Docker Compose, while the app process runs directly on the host under systemd. This page covers both the one-command local-development startup and the full production deployment workflow.

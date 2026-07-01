@@ -1,7 +1,7 @@
 ---
-title: "Knowledge graph API endpoints"
+title: "Knowledge graph: visualise, search, and ask endpoints"
 sidebarTitle: "Graph"
-description: "GET /graph for the full node/edge list, GET /graph/facets for vocabulary, GET /graph/search to filter by type, POST /graph/ask for natural-language graph queries."
+description: "GET /graph for the full node/edge list, /graph/facets for vocabulary, /graph/search to filter by type, POST /graph/ask for natural-language queries."
 ---
 
 The graph endpoints expose Sherpa's Neo4j knowledge graph for visualisation, exploration, and natural-language querying. The graph is partitioned by world — each `version` parameter selects a specific world's graph partition. All graph endpoints require admin access. Nodes carry ontology type labels (e.g. `Module`, `Copybook`, `DataItem`, `BusinessRule`) and edges carry typed relationship labels (e.g. `INVOKES`, `COPIES`, `CONTAINS`).

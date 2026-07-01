@@ -1,5 +1,5 @@
 ---
-title: "Chat and conversations API endpoints"
+title: "Chat, conversations, and troubleshoot API reference"
 sidebarTitle: "Chat"
 description: "POST /chat for synchronous chat, GET /chat/stream for SSE streaming. Manage conversations with GET, PATCH, DELETE, and pin endpoints."
 ---
@@ -342,5 +342,83 @@ curl -s -X POST http://localhost:8000/conversations/42/pin \
   -H "Content-Type: application/json" \
   -b "sherpa_session=<token>" \
   -d '{"pinned": false}'
+```
+</CodeGroup>
+
+---
+
+## POST /troubleshoot/run
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/troubleshoot/run`
+
+Run the troubleshoot lens directly for a given symptom description. This is a focused single-shot call that bypasses conversation history and returns a structured diagnostic answer grounded in the world's knowledge base.
+
+### Request body
+
+<ParamField body="symptom" type="string" required>
+  A description of the system behaviour or error to diagnose (e.g. "CALC-TAX returns wrong result for overtime employees").
+</ParamField>
+
+<ParamField body="version" type="string" default="v1">
+  World identifier (the registered document folder). Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+</ParamField>
+
+<ParamField body="scope_paths" type="string[]" default="[]">
+  List of subfolder path prefixes within the world to restrict retrieval to. Unknown or malformed paths return `422`.
+</ParamField>
+
+### Response
+
+The response shape is determined by `lens_service.run_troubleshoot()` and includes a diagnostic answer with supporting evidence from the knowledge base.
+
+<CodeGroup>
+```bash Run troubleshoot lens
+curl -s -X POST http://localhost:8000/troubleshoot/run \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "symptom": "CALC-TAX returns wrong value for overtime employees",
+    "version": "payroll-2024",
+    "scope_paths": ["src/tax"]
+  }'
+```
+</CodeGroup>
+
+---
+
+## POST /qa/run
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/qa/run`
+
+Run the Q&A lens directly for a given question. This is a focused single-shot call that bypasses conversation history and returns a precise answer grounded in the world's full-text index and knowledge base.
+
+### Request body
+
+<ParamField body="question" type="string" required>
+  The question to answer from the world's documents (e.g. "What is the purpose of the WS-TAX-RATE field?").
+</ParamField>
+
+<ParamField body="version" type="string" default="v1">
+  World identifier (the registered document folder). Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+</ParamField>
+
+<ParamField body="scope_paths" type="string[]" default="[]">
+  List of subfolder path prefixes within the world to restrict retrieval to. Unknown or malformed paths return `422`.
+</ParamField>
+
+### Response
+
+The response shape is determined by `lens_service.run_qa()` and includes the answer with source citations from the knowledge base.
+
+<CodeGroup>
+```bash Run Q&A lens
+curl -s -X POST http://localhost:8000/qa/run \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "question": "What is the purpose of the WS-TAX-RATE field?",
+    "version": "payroll-2024",
+    "scope_paths": ["src/tax"]
+  }'
 ```
 </CodeGroup>

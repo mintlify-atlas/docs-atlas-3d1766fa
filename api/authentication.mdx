@@ -1,7 +1,7 @@
 ---
-title: "Authenticate with Sherpa using session cookies"
+title: "Authenticate with the Sherpa API using HTTP session cookies"
 sidebarTitle: "Authentication"
-description: "Sherpa uses session cookies for authentication. Log in with POST /auth/login, include the cookie on subsequent requests, and log out with POST /auth/logout."
+description: "Sherpa uses session cookies for authentication. Log in with POST /auth/login, include the cookie on every request, and log out with POST /auth/logout."
 ---
 
 Sherpa authenticates API clients using an `HttpOnly` session cookie named `sherpa_session`. After a successful login the server sets this cookie and subsequent requests must include it. The server validates the cookie on every protected endpoint, looks up the session in PostgreSQL, and resolves the caller's uid and role before processing the request.

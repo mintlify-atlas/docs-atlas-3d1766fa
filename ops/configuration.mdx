@@ -1,5 +1,5 @@
 ---
-title: "Sherpa environment variable reference"
+title: "Sherpa configuration: all environment variables explained"
 sidebarTitle: "Configuration"
 description: "Complete reference for Sherpa's environment variables: store connections, authentication, AI providers, workspace limits, polling, and path overrides."
 ---
@@ -53,6 +53,7 @@ AI provider settings are defaults; individual users can override the model and p
 | `OPENAI_API_KEY` | — | OpenAI API key. Required for OpenAI and Codex agents. Use a project-scoped key with a budget limit rather than an organisation root key. |
 | `OLLAMA_URL` | `http://localhost:11434` | Base URL for a local Ollama server. Used when a user selects a local LLM model. |
 | `GEMINI_API_KEY` | — | Google Gemini API key. Required for Gemini agents. |
+| `SHERPA_AGENT` | `heuristic` | Default agent used when no per-user agent preference is stored. Accepted values: `heuristic`, `openai`, `gemini`, `ollama`, `codex`. User-level settings (set in the UI) take priority over this variable. |
 
 ---
 
@@ -103,6 +104,8 @@ Personal workspace files are stored per-user under `SHERPA_USERS_DIR/{uid}/works
 | `SHERPA_POLL_SECONDS` | `0` (disabled) | When greater than `0`, Sherpa periodically re-ingests all registered worlds at this interval (seconds). The default is `0` — all ingest is manual (triggered from the admin UI or API). |
 | `SHERPA_DISABLE_EMBED` | — | Set to `1` to disable vector embedding generation. Elasticsearch will use BM25 only. Useful on hosts without GPU access or when embedding latency is unacceptable. |
 | `SHERPA_USE_FIXTURES` | — | **Dev and test only.** Set to `1` to use the fixture corpus instead of a real registered world. Never set this in a production environment. |
+| `SHERPA_BROWSE_ROOTS` | — | Colon-separated list of allowed root paths for world registration (e.g. `/mnt:/srv/sherpa/kb`). When set, the admin UI's folder picker and the `/worlds` registration endpoint reject paths that fall outside these roots. Unset means no restriction (admin is trusted). Set in production to limit which directories can be registered as worlds. |
+| `SHERPA_CODEX_SANDBOX` | `1` | Controls the Codex agent sandbox mode. The default (`1`) uses the full multi-layer sandbox (systemd + Landlock + seccomp + `bwrap`). Set to `0` to fall back to the legacy `-s workspace-write` flag, which relies solely on OS-user isolation. Emergency escape hatch only — do not set to `0` in production. |
 
 ---
 

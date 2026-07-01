@@ -1,5 +1,5 @@
 ---
-title: "Core concepts: worlds, scopes, lenses, and agents"
+title: "Core concepts: worlds, scope paths, lenses, and agents"
 sidebarTitle: "Concepts"
 description: "Understand the Sherpa data model — worlds, scope paths, analysis lenses, the knowledge graph, and the directory-mirror ingest principle."
 ---
@@ -166,9 +166,10 @@ Sherpa supports four AI provider options. The provider is switchable per user fr
 
 | Provider | Model / endpoint | Notes |
 |----------|-----------------|-------|
-| **Codex** | `gpt-5.5` (OpenAI Codex) | Default. Agentic — Codex drives grep, ES, and graph tool calls autonomously. Reasoning depth configurable (`low` by default). |
+| **Heuristic** | — (no model) | Default. No AI key required. Uses deterministic Neo4j traversal and template-based answers. Shown in the UI as "簡易（AIなし）". |
+| **Codex** | `gpt-5.5` (OpenAI Codex) | Agentic — Codex drives grep, ES, and graph tool calls autonomously. Reasoning depth configurable (`low` by default). Requires the Codex CLI to be installed. |
 | **OpenAI** | GPT models via OpenAI API | Set `OPENAI_API_KEY` in `.env`. Text only — files are never uploaded to the API. |
-| **Gemini** | Google Gemini API | Configured via `GEMINI_API_KEY` (if applicable). |
+| **Gemini** | Google Gemini API | Set `GEMINI_API_KEY` in the environment or via the settings UI. |
 | **Ollama** | Local LLM via Ollama | Set `OLLAMA_URL` in `.env` (default `http://localhost:11434`). No external API calls. |
 
 <Note>

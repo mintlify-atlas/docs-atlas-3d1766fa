@@ -1,7 +1,7 @@
 ---
-title: "Sherpa: AI-powered search for internal documents"
+title: "Sherpa: AI-powered search for your internal documents"
 sidebarTitle: "Introduction"
-description: "Sherpa is an agentic RAG platform that indexes internal document folders and answers questions with cited, downloadable evidence. Learn what it does and who it is for."
+description: "Sherpa is an agentic RAG platform that indexes internal document folders and answers grounded, cited questions. Learn what it does and who it is for."
 ---
 
 Sherpa is an agentic RAG (Retrieval-Augmented Generation) platform for internal business documents. You register a local folder — containing design specs, source code, COBOL/JCL programs, Office files, incident reports, or any combination — and Sherpa builds a searchable knowledge base from it. From that point on, anyone with access can type a question in plain language and receive a grounded answer, with citations that link directly to the original source files for download. This page explains what Sherpa does, who it is for, and the key design ideas behind it.
@@ -72,7 +72,7 @@ Two further principles follow from this:
 | Graph store | Neo4j (Docker) |
 | Full-text search | Elasticsearch (Docker) |
 | Relational store | PostgreSQL (Docker) |
-| AI providers | Codex (gpt-5.5, default) · OpenAI · Gemini · Ollama |
+| AI providers | Heuristic/simple (default, no AI key required) · Codex (gpt-5.5) · OpenAI · Gemini · Ollama |
 | Runtime | Linux / WSL2 |
 
 The stores (PostgreSQL, Neo4j, Elasticsearch) run inside Docker containers for easy setup and teardown. The FastAPI application, ingestion pipeline, and AI execution all run directly on the host so that file-system access and local tooling (grep, static analysis) work without container overhead.
