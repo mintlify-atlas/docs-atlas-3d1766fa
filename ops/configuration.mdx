@@ -1,0 +1,119 @@
+---
+title: "Sherpa environment variable reference"
+sidebarTitle: "Configuration"
+description: "Complete reference for Sherpa's environment variables: store connections, authentication, AI providers, workspace limits, polling, and path overrides."
+---
+
+All of Sherpa's runtime behaviour is controlled through environment variables. There are no config files other than the `.env` family — every tunable is a single flat variable. This page lists every variable grouped by concern, together with its default value and purpose.
+
+## Where configuration lives
+
+| Environment | File | Loaded by |
+|---|---|---|
+| Local development | `.env` (repository root) | `scripts/run-api.sh` via `set -a; . "$ENV_FILE"; set +a` |
+| Production | `/etc/sherpa/sherpa.env` | `scripts/run-api.sh` when `SHERPA_ENV_FILE=/etc/sherpa/sherpa.env` is set |
+
+`scripts/run-api.sh` reads the file pointed to by `SHERPA_ENV_FILE`. If that variable is unset, it falls back to `.env` in the repository root.
+
+<Tip>
+  Use `.env.production.example` as a starting point for your production config file:
+
+  ```bash
+  sudo cp /opt/sherpa/current/.env.production.example /etc/sherpa/sherpa.env
+  sudo editor /etc/sherpa/sherpa.env
+  ```
+
+  Replace every `CHANGE_ME_…` placeholder before starting the service. Never commit the real production file — it contains secrets.
+</Tip>
+
+---
+
+## Store connections
+
+These variables configure the three Docker-hosted data stores. Sherpa resolves the PostgreSQL connection through a priority chain: `SHERPA_PG_DSN` → `DATABASE_URL` → `PGHOST` / `PGPORT` / `PGDATABASE` / `PGUSER` / `PGPASSWORD` environment variables.
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://sherpa:sherpa_dev@localhost:5432/sherpa` | PostgreSQL DSN. Used if `SHERPA_PG_DSN` is not set. |
+| `SHERPA_PG_DSN` | — | Preferred PostgreSQL DSN. Takes priority over `DATABASE_URL` when set. |
+| `POSTGRES_PASSWORD` | `sherpa_dev` | Password used by the Docker Compose PostgreSQL container when first initialised. Must match the password in `DATABASE_URL` / `SHERPA_PG_DSN`. |
+| `NEO4J_URI` | `bolt://localhost:7687` | Neo4j bolt connection URI. |
+| `NEO4J_USER` | `neo4j` | Neo4j username. |
+| `NEO4J_PASSWORD` | `sherpa_dev` | Neo4j password. |
+| `ES_URL` | `http://localhost:9200` | Elasticsearch base URL. The bundled Elasticsearch image has security disabled; keep this on localhost and do not expose port 9200 externally. |
+
+---
+
+## AI providers
+
+AI provider settings are defaults; individual users can override the model and provider from the settings UI. Only plain text is ever sent to external providers — files are never uploaded.
+
+| Variable | Default | Description |
+|---|---|---|
+| `OPENAI_API_KEY` | — | OpenAI API key. Required for OpenAI and Codex agents. Use a project-scoped key with a budget limit rather than an organisation root key. |
+| `OLLAMA_URL` | `http://localhost:11434` | Base URL for a local Ollama server. Used when a user selects a local LLM model. |
+| `GEMINI_API_KEY` | — | Google Gemini API key. Required for Gemini agents. |
+
+---
+
+## Authentication
+
+<Note>
+  `SHERPA_ADMIN_PASSWORD` is used only to bootstrap the initial `admin` account when the database has no password hash for that user. Set it before first startup, then change the admin password through the user management UI. The variable can be left unset (or removed) after the first login; subsequent startups will use the hashed password stored in PostgreSQL.
+</Note>
+
+| Variable | Default | Description |
+|---|---|---|
+| `SHERPA_AUTH_ENABLED` | — | Set to `1` to require login for all API endpoints and the web UI. Unset runs in compatibility mode (a synthetic admin user is assumed). **Always set to `1` in production.** |
+| `SHERPA_AUTH_DISABLED` | — | Set to `1` to force compatibility mode (no login), overriding `SHERPA_AUTH_ENABLED`. Useful for local experiments. Do not set in production. |
+| `SHERPA_ADMIN_PASSWORD` | — | Initial password for the `admin` account. Used only during bootstrap when no password hash exists in the database. |
+| `SHERPA_SESSION_DAYS` | `7` | Number of days a session cookie remains valid. The cookie (`sherpa_session`) stores a hash of the token in the database, not the token itself. |
+| `SHERPA_AUDIT_IP_SALT` | — | A random string used to hash IP addresses before they are written to the audit log. Set to a long random value to make IP addresses in logs non-reversible. |
+
+---
+
+## Workspace and file uploads
+
+Personal workspace files are stored per-user under `SHERPA_USERS_DIR/{uid}/workspace/`. They are searched only by grep; they are never indexed in Elasticsearch or Neo4j and never appear as RAG citations.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SHERPA_WORKSPACE_MAX_BYTES` | `10485760` (10 MB) | Maximum size of a single uploaded file in bytes. Uploads exceeding this limit are rejected with HTTP 413. |
+| `SHERPA_WORKSPACE_TTL_DAYS` | `90` | Number of days before a workspace file expires and is eligible for cleanup. Set to `0` for no expiry. |
+| `SHERPA_USERS_DIR` | `./data/users` | Root directory for personal workspace files. In production this should be an absolute path (e.g. `/srv/sherpa/users`). |
+
+---
+
+## Paths and runtime
+
+<Warning>
+  Setting `SHERPA_USE_FIXTURES=1` in a production environment where `SHERPA_ENV=production` is also set will cause Sherpa to **refuse to start**. This is intentional fail-closed behaviour: fixture data (synthetic test corpora) must never be served to real users. The `make dist` tarball does not include the `fixtures/` directory at all.
+</Warning>
+
+| Variable | Default | Description |
+|---|---|---|
+| `SHERPA_KB_DIR` | `./data/kb` | Shared KB root for backward compatibility. Registered worlds are stored here when using the single-world local setup. In production, world paths are stored in the PostgreSQL registry. |
+| `SHERPA_DERIVED_DIR` | `./data/derived` | Root directory for Markdown derivatives of Office files. Must be an absolute path in production. Derived content is fully regeneratable by re-running ingest. |
+| `SHERPA_VERSION` | `v1` | Default world ID. Used as the fallback when a world is not specified in API calls. |
+| `SHERPA_HOST` | `127.0.0.1` | Host address Uvicorn binds to. Keep as `127.0.0.1` and put a reverse proxy in front for external access. |
+| `SHERPA_PORT` | `8000` | TCP port Uvicorn listens on. |
+| `SHERPA_UVICORN_WORKERS` | `1` | Number of Uvicorn worker processes. Increase for higher concurrency. |
+| `SHERPA_ENV` | — | Set to `production` to enable the fixtures fail-closed guard. `make serve` and the systemd unit set this automatically via `run-api.sh serve`. |
+| `SHERPA_ENV_FILE` | — | Path to the env file that `scripts/run-api.sh` and `scripts/check-production.sh` should load. The systemd unit sets this to `/etc/sherpa/sherpa.env`. |
+| `SHERPA_POLL_SECONDS` | `0` (disabled) | When greater than `0`, Sherpa periodically re-ingests all registered worlds at this interval (seconds). The default is `0` — all ingest is manual (triggered from the admin UI or API). |
+| `SHERPA_DISABLE_EMBED` | — | Set to `1` to disable vector embedding generation. Elasticsearch will use BM25 only. Useful on hosts without GPU access or when embedding latency is unacceptable. |
+| `SHERPA_USE_FIXTURES` | — | **Dev and test only.** Set to `1` to use the fixture corpus instead of a real registered world. Never set this in a production environment. |
+
+---
+
+## Service ports (reference)
+
+The following ports are used by Sherpa's components. All are bound to `127.0.0.1` in the default Docker Compose configuration.
+
+| Service | Default port | Notes |
+|---|---|---|
+| FastAPI | `8000` | Configurable via `SHERPA_PORT` |
+| PostgreSQL | `5432` | Docker Compose; configurable in `docker-compose.yml` |
+| Neo4j (Bolt) | `7687` | Used by the application |
+| Neo4j (Browser UI) | `7474` | Admin UI only; not used by the app |
+| Elasticsearch | `9200` | No authentication; never expose externally |

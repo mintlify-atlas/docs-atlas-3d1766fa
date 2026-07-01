@@ -1,0 +1,190 @@
+---
+title: "Document ledger and download API endpoints"
+sidebarTitle: "Documents"
+description: "GET /documents to query the document ledger for a world. GET /documents/download to fetch the original file binary. GET /scopes to list subfolder scopes."
+---
+
+The documents endpoints expose the mirror-model document ledger — a live scan of a registered world's folder tree. Each document is identified by its world-root-relative path (`doc_id`); physical paths on disk are never returned. You can browse scoped folder prefixes for use in chat and impact queries, download original source files (Office documents, COBOL sources, Markdown) for citation, and preview a world's document set before or after ingest.
+
+---
+
+## GET /documents
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/documents`
+
+Return the document ledger for a world. Documents are derived from a live folder scan; the list always reflects the current state of the registered directory.
+
+### Query parameters
+
+<ParamField query="version" type="string" default="v1">
+  World identifier. Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+</ParamField>
+
+### Response
+
+<ResponseField name="version" type="string">
+  The world ID the ledger was generated for.
+</ResponseField>
+
+<ResponseField name="documents" type="object[]">
+  Array of document records. Physical paths are not included.
+  <Expandable title="document fields">
+    <ResponseField name="name" type="string">
+      World-root-relative path of the document (`doc_id`). This value is used as the `rel` parameter in `/documents/download`.
+    </ResponseField>
+    <ResponseField name="top_scope" type="string">
+      Top-level folder derived from the path (the first path component).
+    </ResponseField>
+    <ResponseField name="phase" type="string">
+      Phase label derived from folder structure, if present.
+    </ResponseField>
+    <ResponseField name="category" type="string">
+      Category label derived from folder structure, if present.
+    </ResponseField>
+    <ResponseField name="doctype" type="string">
+      Document type inferred from the file extension (e.g. `cobol`, `markdown`, `excel`).
+    </ResponseField>
+    <ResponseField name="branch" type="string">
+      Branch label derived from folder structure, if present.
+    </ResponseField>
+    <ResponseField name="status" type="string">
+      Always `"ready"` for documents returned by the live ledger.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+```bash List documents in a world
+curl -s "http://localhost:8000/documents?version=payroll-2024" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /documents/download
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/documents/download`
+
+Download the original source file for a document in a world. This is the citation download endpoint — it serves the raw binary (`.xlsx`, `.docx`, `.cbl`, `.md`, etc.) as a file attachment. The path is resolved against the world's registered root directory; path traversal attempts return `404`. This action is recorded in the audit log.
+
+<Warning>
+  This endpoint is fail-closed on audit: if the audit log write fails, the download is blocked and a `500` is returned. This ensures every document download has an audit trail.
+</Warning>
+
+### Query parameters
+
+<ParamField query="world" type="string" default="v1" required>
+  World identifier. Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+</ParamField>
+
+<ParamField query="rel" type="string" required>
+  World-root-relative path of the document to download (the `name` / `doc_id` field from the ledger). The path must be within the world's registered root directory.
+</ParamField>
+
+### Response
+
+Binary file content with `Content-Disposition: attachment; filename="<filename>"`. The MIME type is determined by the file extension.
+
+<CodeGroup>
+```bash Download a COBOL source file
+curl -s -OJ \
+  "http://localhost:8000/documents/download?world=payroll-2024&rel=src/tax/CALCTAX.cbl" \
+  -b "sherpa_session=<token>"
+```
+
+```bash Download an Office document
+curl -s -OJ \
+  "http://localhost:8000/documents/download?world=payroll-2024&rel=specs/TAX-SPEC.xlsx" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /scopes
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/scopes`
+
+Return the available scope paths (subfolder prefixes with document counts) for a world. Use this endpoint to populate the scope selector in the UI or to enumerate valid values for the `scope_paths` field in chat, impact, and graph requests.
+
+### Query parameters
+
+<ParamField query="version" type="string" default="v1">
+  World identifier.
+</ParamField>
+
+### Response
+
+A scope tree object. The exact shape is determined by `scope.scope_tree()` — each entry in the tree includes the folder prefix and a document count.
+
+<CodeGroup>
+```bash List available scopes
+curl -s "http://localhost:8000/scopes?version=payroll-2024" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /ingest/preview
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/ingest/preview`
+
+Preview the documents and extracted knowledge for a world without triggering a new ingest run. Returns the extraction state — entities, relations, and document list — as currently stored in the derived data. Admin only.
+
+### Query parameters
+
+<ParamField query="version" type="string" default="v1">
+  World identifier.
+</ParamField>
+
+### Response
+
+<ResponseField name="world" type="string">
+  World ID.
+</ResponseField>
+
+<ResponseField name="counts" type="object">
+  Summary counts: `entities`, `entities_static`, `entities_llm`, `entities_both`, `relations`, `relations_static`, `relations_llm`, `relations_both`, `deprecated`, `hidden`.
+</ResponseField>
+
+<ResponseField name="documents" type="object[]">
+  Preview document list. Each entry has `name`, `doctype`, `branch`, `top_scope`, `phase`, `category`, `folder`, `state`, `label`, and `reason`.
+</ResponseField>
+
+<CodeGroup>
+```bash Preview world documents
+curl -s "http://localhost:8000/ingest/preview?version=payroll-2024" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /versions
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/versions`
+
+List all registered worlds and their display labels. This is a backwards-compatibility endpoint; the canonical world management API is `GET /worlds`.
+
+<Note>
+  The UI's world selector uses `GET /worlds`. Use `GET /versions` only if you need a lightweight name→label map for an existing integration.
+</Note>
+
+### Response
+
+<ResponseField name="versions" type="string[]">
+  Array of world identifiers.
+</ResponseField>
+
+<ResponseField name="labels" type="object">
+  Map of `world_id` → display label string.
+</ResponseField>
+
+<CodeGroup>
+```bash List versions (worlds)
+curl -s http://localhost:8000/versions \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>

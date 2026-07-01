@@ -1,0 +1,590 @@
+---
+title: "Admin API endpoints: users, audit, and search"
+sidebarTitle: "Admin"
+description: "Admin-only endpoints for user management (CRUD), audit log retrieval and hash-chain verification, full-text Elasticsearch search, and settings management."
+---
+
+The admin endpoints provide user lifecycle management, a tamper-evident audit log with SHA-256 hash-chain verification, full-text Elasticsearch search across a world's index, and per-user AI settings management. All `/admin/*` endpoints require the `admin` role. The `/settings` endpoints are available to any authenticated user and apply per-user; changes to API keys and model selections are recorded in the audit log without storing the key values.
+
+---
+
+## GET /admin/users
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/admin/users`
+
+List all users in the system. Admin only.
+
+### Response
+
+<ResponseField name="users" type="object[]">
+  Array of user records.
+  <Expandable title="user fields">
+    <ResponseField name="uid" type="string">Unique user identifier (slug format: alphanumeric + `._-`, starts with alphanumeric, max 64 chars).</ResponseField>
+    <ResponseField name="email" type="string | null">Email address, or `null` if not set.</ResponseField>
+    <ResponseField name="display_name" type="string | null">Human-readable display name.</ResponseField>
+    <ResponseField name="role" type="string">`"user"` or `"admin"`.</ResponseField>
+    <ResponseField name="status" type="string">`"active"`, `"disabled"`, or `"pending"`.</ResponseField>
+    <ResponseField name="created_at" type="string">ISO 8601 timestamp when the account was created.</ResponseField>
+    <ResponseField name="last_login_at" type="string | null">ISO 8601 timestamp of the most recent successful login, or `null`.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+```bash List all users
+curl -s http://localhost:8000/admin/users \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## POST /admin/users
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/admin/users`
+
+Create a new user. The user is created with `status: "active"` immediately. A personal workspace directory is provisioned on creation. Admin only.
+
+### Request body
+
+<ParamField body="uid" type="string" required>
+  Unique identifier for the new user. Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Cannot be changed after creation.
+</ParamField>
+
+<ParamField body="display_name" type="string">
+  Human-readable name shown in the UI.
+</ParamField>
+
+<ParamField body="role" type="string" default="user">
+  Initial role: `"user"` or `"admin"`.
+</ParamField>
+
+<ParamField body="password" type="string" required>
+  Initial plaintext password. Stored as a bcrypt hash; the plaintext is never persisted.
+</ParamField>
+
+<ParamField body="email" type="string">
+  Email address. Optional.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="user" type="object">
+  The created user record (same fields as `GET /admin/users` items, without `password_hash`).
+</ResponseField>
+
+<CodeGroup>
+```bash Create a user
+curl -s -X POST http://localhost:8000/admin/users \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "uid": "alice",
+    "display_name": "Alice",
+    "role": "user",
+    "password": "initial-secret-123",
+    "email": "alice@example.com"
+  }'
+```
+</CodeGroup>
+
+---
+
+## PATCH /admin/users/{uid}
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-yellow-100 text-yellow-800 font-mono">PATCH</span> `/admin/users/{uid}`
+
+Update a user's status, role, password, or display name. All fields are optional; at least one must be provided. Admins cannot disable their own account. Admin only.
+
+### Path parameters
+
+<ParamField path="uid" type="string" required>
+  The `uid` of the user to update.
+</ParamField>
+
+### Request body
+
+<ParamField body="status" type="string">
+  New account status: `"active"` or `"disabled"`. Setting `"disabled"` prevents login. An admin cannot disable their own account.
+</ParamField>
+
+<ParamField body="role" type="string">
+  New role: `"user"` or `"admin"`.
+</ParamField>
+
+<ParamField body="password" type="string">
+  New plaintext password. Stored as a bcrypt hash.
+</ParamField>
+
+<ParamField body="display_name" type="string">
+  New display name.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="uid" type="string">
+  The `uid` of the updated user.
+</ResponseField>
+
+<CodeGroup>
+```bash Disable a user
+curl -s -X PATCH http://localhost:8000/admin/users/alice \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"status": "disabled"}'
+```
+
+```bash Promote a user to admin
+curl -s -X PATCH http://localhost:8000/admin/users/alice \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"role": "admin"}'
+```
+
+```bash Reset a password
+curl -s -X PATCH http://localhost:8000/admin/users/alice \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"password": "new-secure-password"}'
+```
+</CodeGroup>
+
+---
+
+## GET /admin/audit
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/admin/audit`
+
+Query the audit log. All filter parameters are optional and combined with AND semantics. Viewing the audit log is itself recorded as an `admin.audit_viewed` event (fail-closed — the view is blocked if the audit write fails). Admin only.
+
+### Query parameters
+
+<ParamField query="actor" type="string">
+  Filter by the `uid` of the user who performed the action.
+</ParamField>
+
+<ParamField query="action" type="string">
+  Filter by action name (e.g. `auth.login`, `user.created`, `document.downloaded`, `world.deleted`).
+</ParamField>
+
+<ParamField query="resource_type" type="string">
+  Filter by the type of resource affected (e.g. `user`, `world`, `document`, `workspace_file`, `audit_log`, `share`, `settings`).
+</ParamField>
+
+<ParamField query="resource_id" type="string">
+  Filter by a specific resource identifier (e.g. `world:payroll-2024`, `user:alice`).
+</ParamField>
+
+<ParamField query="outcome" type="string">
+  Filter by outcome: `success`, `failure`, `deny`, or `error`.
+</ParamField>
+
+<ParamField query="severity" type="string">
+  Filter by severity level: `info`, `warning`, `critical`.
+</ParamField>
+
+<ParamField query="time_from" type="string">
+  ISO 8601 start of the time range (inclusive).
+</ParamField>
+
+<ParamField query="time_to" type="string">
+  ISO 8601 end of the time range (inclusive).
+</ParamField>
+
+<ParamField query="request_id" type="string">
+  Filter by a specific request correlation ID.
+</ParamField>
+
+<ParamField query="limit" type="integer" default="100">
+  Maximum number of rows to return. Range: 1–500.
+</ParamField>
+
+<ParamField query="offset" type="integer" default="0">
+  Pagination offset.
+</ParamField>
+
+### Response
+
+<ResponseField name="rows" type="object[]">
+  Matching audit log entries.
+  <Expandable title="audit log row fields">
+    <ResponseField name="id" type="integer">Row ID (sequential, used for hash-chain ordering).</ResponseField>
+    <ResponseField name="actor" type="string | null">uid of the acting user, or `null` for system events.</ResponseField>
+    <ResponseField name="action" type="string">Action name (dot-separated, e.g. `auth.login`).</ResponseField>
+    <ResponseField name="resource_type" type="string">Type of the affected resource.</ResponseField>
+    <ResponseField name="resource_id" type="string | null">Specific resource identifier.</ResponseField>
+    <ResponseField name="outcome" type="string">`"success"`, `"failure"`, `"deny"`, or `"error"`.</ResponseField>
+    <ResponseField name="reason" type="string | null">Machine-readable failure reason when `outcome` is not `"success"`.</ResponseField>
+    <ResponseField name="severity" type="string">`"info"`, `"warning"`, or `"critical"`.</ResponseField>
+    <ResponseField name="ip_hash" type="string | null">HMAC-SHA256 hash of the client IP (raw IP is never stored).</ResponseField>
+    <ResponseField name="user_agent" type="string | null">Client User-Agent string (truncated to 512 chars).</ResponseField>
+    <ResponseField name="before_state" type="object | null">Snapshot of relevant fields before the change, for mutating operations.</ResponseField>
+    <ResponseField name="after_state" type="object | null">Snapshot of relevant fields after the change.</ResponseField>
+    <ResponseField name="detail" type="object | null">Structured additional context for the event.</ResponseField>
+    <ResponseField name="created_at" type="string">ISO 8601 timestamp.</ResponseField>
+    <ResponseField name="entry_hash" type="string | null">SHA-256 hash-chain digest for this row. `null` for legacy rows predating hash-chain activation.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="count" type="integer">
+  Number of rows in this response page.
+</ResponseField>
+
+<ResponseField name="offset" type="integer">
+  The pagination offset that was applied.
+</ResponseField>
+
+<ResponseField name="limit" type="integer">
+  The limit that was applied.
+</ResponseField>
+
+<CodeGroup>
+```bash Query audit log for login events
+curl -s "http://localhost:8000/admin/audit?\
+action=auth.login&\
+time_from=2024-01-01T00:00:00Z&\
+limit=50" \
+  -b "sherpa_session=<token>"
+```
+
+```bash Query failed downloads by a specific user
+curl -s "http://localhost:8000/admin/audit?\
+actor=alice&\
+action=document.downloaded&\
+outcome=deny" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /admin/audit/verify
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/admin/audit/verify`
+
+Verify the SHA-256 hash-chain integrity of the audit log. This detects tampering, row deletion, row insertion, reordering, and truncation of the chain-protected portion of the log. The verification itself is recorded as an `admin.audit_verified` event (fail-closed). Admin only.
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` if the hash chain is intact; `false` if any integrity violation was detected.
+</ResponseField>
+
+<ResponseField name="checked" type="integer">
+  Number of hash-chained rows that were verified.
+</ResponseField>
+
+<ResponseField name="broken_at" type="integer | null">
+  Row `id` where the first integrity violation was detected, or `null` when `ok` is `true`.
+</ResponseField>
+
+<ResponseField name="reason" type="string | null">
+  Machine-readable reason for the failure. Values include `prev_hash_mismatch`, `entry_hash_mismatch`, `missing_head`, `count_mismatch`. `null` when `ok` is `true`.
+</ResponseField>
+
+<CodeGroup>
+```bash Verify audit log integrity
+curl -s http://localhost:8000/admin/audit/verify \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /admin/es/search
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/admin/es/search`
+
+Full-text BM25 search against a world's Elasticsearch index. Returns document chunks with their `doc_id`, a text excerpt, and a relevance score. Admin only.
+
+### Query parameters
+
+<ParamField query="version" type="string" default="v1" required>
+  World identifier.
+</ParamField>
+
+<ParamField query="query" type="string" required>
+  Search query string. Minimum length 1 character.
+</ParamField>
+
+<ParamField query="scope_paths" type="string[]">
+  Repeated parameter. Restrict results to documents within these subfolder prefixes.
+</ParamField>
+
+<ParamField query="k" type="integer" default="20">
+  Maximum number of hits to return. Range: 1–50.
+</ParamField>
+
+### Response
+
+<ResponseField name="version" type="string">
+  World ID the search was executed against.
+</ResponseField>
+
+<ResponseField name="query" type="string">
+  The query string that was executed.
+</ResponseField>
+
+<ResponseField name="scope_paths" type="string[]">
+  The normalised scope prefix list used, or an empty array for an unscoped search.
+</ResponseField>
+
+<ResponseField name="hits" type="object[]">
+  Search result chunks, sorted by relevance score descending.
+  <Expandable title="hit fields">
+    <ResponseField name="doc_id" type="string">World-root-relative path of the source document.</ResponseField>
+    <ResponseField name="line" type="integer | null">Approximate line number of the matching chunk.</ResponseField>
+    <ResponseField name="snippet" type="string">Text excerpt of the matching chunk.</ResponseField>
+    <ResponseField name="score" type="number">BM25 relevance score.</ResponseField>
+    <ResponseField name="ext" type="string | null">File extension of the source document.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+```bash Full-text ES search
+curl -s "http://localhost:8000/admin/es/search?\
+version=payroll-2024&\
+query=income+tax+calculation&\
+k=10" \
+  -b "sherpa_session=<token>"
+```
+
+```bash Scoped ES search
+curl -s "http://localhost:8000/admin/es/search?\
+version=payroll-2024&\
+query=TAXRATE&\
+scope_paths=src/tax&\
+k=5" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /settings
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/settings`
+
+Retrieve the current AI settings for the authenticated user. API key values are never returned; instead, `openai_key_set` and `gemini_key_set` boolean flags indicate whether a key has been stored.
+
+### Response
+
+<ResponseField name="agent" type="string">
+  Active agent backend: `"heuristic"`, `"openai"`, `"gemini"`, `"ollama"`, or `"codex"`.
+</ResponseField>
+
+<ResponseField name="codex_reasoning" type="string | null">
+  Codex reasoning effort level (`"low"`, `"medium"`, `"high"`).
+</ResponseField>
+
+<ResponseField name="codex_model" type="string | null">
+  Codex model name.
+</ResponseField>
+
+<ResponseField name="openai_model" type="string | null">
+  OpenAI model name.
+</ResponseField>
+
+<ResponseField name="openai_key_set" type="boolean">
+  `true` if an OpenAI API key has been stored for this user.
+</ResponseField>
+
+<ResponseField name="ollama_url" type="string | null">
+  Ollama server URL.
+</ResponseField>
+
+<ResponseField name="ollama_model" type="string | null">
+  Ollama model name.
+</ResponseField>
+
+<ResponseField name="gemini_key_set" type="boolean">
+  `true` if a Gemini API key has been stored for this user.
+</ResponseField>
+
+<ResponseField name="gemini_model" type="string | null">
+  Gemini model name.
+</ResponseField>
+
+<ResponseField name="extract_provider" type="string">
+  Provider used for knowledge extraction: `"auto"`, `"openai"`, `"gemini"`, or `"ollama"`.
+</ResponseField>
+
+<ResponseField name="system_prompt" type="string">
+  Custom system prompt, or an empty string if not set.
+</ResponseField>
+
+<CodeGroup>
+```bash Get AI settings
+curl -s http://localhost:8000/settings \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## PUT /settings
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-yellow-100 text-yellow-800 font-mono">PUT</span> `/settings`
+
+Update AI settings for the authenticated user. All fields are optional; only provided (non-null) fields are updated. API key changes are audited as `<set>` or `<cleared>` (the key value itself is never written to the audit log). Returns the same shape as `GET /settings`.
+
+### Request body
+
+<ParamField body="agent" type="string">
+  Agent backend to activate: `"heuristic"`, `"openai"`, `"gemini"`, `"ollama"`, or `"codex"`.
+</ParamField>
+
+<ParamField body="codex_reasoning" type="string">
+  Codex reasoning effort: `"low"`, `"medium"`, or `"high"`.
+</ParamField>
+
+<ParamField body="codex_model" type="string">
+  Codex model name (e.g. `"gpt-5.5"`).
+</ParamField>
+
+<ParamField body="openai_api_key" type="string">
+  OpenAI API key. Stored encrypted; never returned in responses.
+</ParamField>
+
+<ParamField body="openai_model" type="string">
+  OpenAI model name (e.g. `"gpt-4o"`).
+</ParamField>
+
+<ParamField body="ollama_url" type="string">
+  Ollama server URL (e.g. `"http://localhost:11434"`).
+</ParamField>
+
+<ParamField body="ollama_model" type="string">
+  Ollama model name (e.g. `"qwen2.5"`).
+</ParamField>
+
+<ParamField body="gemini_api_key" type="string">
+  Google Gemini API key. Stored encrypted; never returned in responses.
+</ParamField>
+
+<ParamField body="gemini_model" type="string">
+  Gemini model name (e.g. `"gemini-2.5-flash"`).
+</ParamField>
+
+<ParamField body="extract_provider" type="string">
+  Provider for knowledge graph extraction: `"auto"`, `"openai"`, `"gemini"`, or `"ollama"`.
+</ParamField>
+
+<ParamField body="system_prompt" type="string">
+  Custom system prompt prepended to every chat request for this user.
+</ParamField>
+
+<CodeGroup>
+```bash Configure OpenAI
+curl -s -X PUT http://localhost:8000/settings \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "agent": "openai",
+    "openai_api_key": "sk-...",
+    "openai_model": "gpt-4o"
+  }'
+```
+
+```bash Configure Ollama
+curl -s -X PUT http://localhost:8000/settings \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "agent": "ollama",
+    "ollama_url": "http://localhost:11434",
+    "ollama_model": "qwen2.5"
+  }'
+```
+</CodeGroup>
+
+---
+
+## POST /settings/test
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/settings/test`
+
+Test connectivity to an AI provider without saving any settings. Sends a minimal probe request to the specified provider and returns the result. Useful for validating API keys and model names before committing them with `PUT /settings`.
+
+### Request body
+
+<ParamField body="provider" type="string" required>
+  Provider to test: `"openai"`, `"gemini"`, `"ollama"`, or `"codex"`.
+</ParamField>
+
+<ParamField body="openai_api_key" type="string">
+  API key to test. If omitted, falls back to the user's stored key.
+</ParamField>
+
+<ParamField body="openai_model" type="string">
+  Model to test. Falls back to the user's stored model.
+</ParamField>
+
+<ParamField body="gemini_api_key" type="string">
+  Gemini API key to test.
+</ParamField>
+
+<ParamField body="gemini_model" type="string">
+  Gemini model to test.
+</ParamField>
+
+<ParamField body="ollama_url" type="string">
+  Ollama URL to test.
+</ParamField>
+
+<ParamField body="ollama_model" type="string">
+  Ollama model to test.
+</ParamField>
+
+<ParamField body="codex_model" type="string">
+  Codex model to test.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` if the provider responded successfully.
+</ResponseField>
+
+<ResponseField name="provider" type="string">
+  Provider that was tested.
+</ResponseField>
+
+<ResponseField name="model" type="string">
+  Model that was used in the probe.
+</ResponseField>
+
+<ResponseField name="detail" type="string">
+  Human-readable result message. On success: `"接続OK"`. On failure: the error description (e.g. `"401 Unauthorized"`, `"model not found"`, `"codex CLI が見つかりません"`).
+</ResponseField>
+
+<CodeGroup>
+```bash Test OpenAI connectivity
+curl -s -X POST http://localhost:8000/settings/test \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "provider": "openai",
+    "openai_api_key": "sk-...",
+    "openai_model": "gpt-4o"
+  }'
+```
+
+```bash Test Ollama connectivity
+curl -s -X POST http://localhost:8000/settings/test \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "provider": "ollama",
+    "ollama_url": "http://localhost:11434",
+    "ollama_model": "qwen2.5"
+  }'
+```
+</CodeGroup>

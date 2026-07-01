@@ -1,0 +1,346 @@
+---
+title: "Chat and conversations API endpoints"
+sidebarTitle: "Chat"
+description: "POST /chat for synchronous chat, GET /chat/stream for SSE streaming. Manage conversations with GET, PATCH, DELETE, and pin endpoints."
+---
+
+The chat endpoints let you send messages to Sherpa and receive answers grounded in your registered document worlds. You can trigger retrieval-augmented generation by setting `knowledge: true`, narrow the search to specific subfolders with `scope_paths`, and optionally include your personal workspace files with `personal: true`. Conversation history is persisted automatically and can be listed, renamed, pinned, or deleted through the conversation management endpoints.
+
+---
+
+## POST /chat
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/chat`
+
+Submit a message and receive a complete answer envelope synchronously. When `knowledge` is `false` (the default) the request is answered without consulting the knowledge base. Set `knowledge: true` to enable retrieval from the specified world.
+
+### Request body
+
+<ParamField body="message" type="string" required>
+  The user's question or statement.
+</ParamField>
+
+<ParamField body="version" type="string" default="v1">
+  World identifier (the registered document folder). Must match the pattern `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+</ParamField>
+
+<ParamField body="conversation_id" type="integer | null">
+  ID of an existing conversation to continue. Omit to start a new conversation. You cannot append to a received-share conversation (read-only).
+</ParamField>
+
+<ParamField body="knowledge" type="boolean" default="false">
+  When `true`, Sherpa retrieves context from the world's knowledge base (Elasticsearch + Neo4j) before answering. When `false`, the LLM answers from session context only.
+</ParamField>
+
+<ParamField body="scope_paths" type="string[]" default="[]">
+  List of subfolder path prefixes within the world to restrict retrieval to. An empty list searches the entire world. Unknown or malformed paths return `422`.
+</ParamField>
+
+<ParamField body="personal" type="boolean" default="false">
+  When `true`, includes matches from the current user's personal workspace files in the answer sources. Personal files are never indexed in the shared knowledge base.
+</ParamField>
+
+### Response
+
+<ResponseField name="headline" type="string">
+  The primary answer text.
+</ResponseField>
+
+<ResponseField name="lens" type="string">
+  The reasoning lens used: `impact`, `troubleshoot`, or `qa`.
+</ResponseField>
+
+<ResponseField name="route" type="object">
+  Routing decision metadata.
+  <Expandable title="route fields">
+    <ResponseField name="lens" type="string">The lens selected.</ResponseField>
+    <ResponseField name="reason" type="string">Human-readable explanation of why this lens was chosen.</ResponseField>
+    <ResponseField name="path" type="string[]">Display labels for the reasoning path.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="scope" type="object">
+  The scope that was actually searched.
+  <Expandable title="scope fields">
+    <ResponseField name="version" type="string">World ID used.</ResponseField>
+    <ResponseField name="scope_paths" type="string[]">Normalised scope path list.</ResponseField>
+    <ResponseField name="source" type="string">`explicit` when scope was supplied by the caller; `all` when the entire world was searched.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="sources" type="object[]">
+  Documents cited in the answer.
+  <Expandable title="source fields">
+    <ResponseField name="doc_id" type="string">Relative path of the source document within the world.</ResponseField>
+    <ResponseField name="line" type="integer">Approximate line number of the cited passage.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="conversation_id" type="integer">
+  ID of the conversation this turn belongs to (new or existing).
+</ResponseField>
+
+<ResponseField name="personal_sources" type="object[]">
+  Hits from the user's personal workspace files, present only when `personal: true` produced results. Each entry includes `rel_path`, `line`, and `text`.
+</ResponseField>
+
+<CodeGroup>
+```bash Synchronous chat (knowledge off)
+curl -s -X POST http://localhost:8000/chat \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "message": "What does the CALC-TAX paragraph do?",
+    "version": "v1",
+    "knowledge": false
+  }'
+```
+
+```bash Synchronous chat (knowledge on, scoped)
+curl -s -X POST http://localhost:8000/chat \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "message": "What modules call CALC-TAX?",
+    "version": "payroll-2024",
+    "knowledge": true,
+    "scope_paths": ["src/tax", "common"],
+    "personal": false
+  }'
+```
+</CodeGroup>
+
+---
+
+## GET /chat/stream
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/chat/stream`
+
+Stream the thinking process and final answer as Server-Sent Events (SSE). This endpoint accepts the same parameters as `POST /chat` but as query-string arguments and returns `text/event-stream`.
+
+### Query parameters
+
+<ParamField query="message" type="string" required>
+  The user's question.
+</ParamField>
+
+<ParamField query="version" type="string" default="v1">
+  World identifier.
+</ParamField>
+
+<ParamField query="conversation_id" type="integer">
+  Existing conversation ID to continue.
+</ParamField>
+
+<ParamField query="knowledge" type="boolean" default="false">
+  Enable knowledge base retrieval.
+</ParamField>
+
+<ParamField query="scope_paths" type="string[]">
+  Repeated query parameter — e.g. `?scope_paths=src/tax&scope_paths=common`.
+</ParamField>
+
+<ParamField query="personal" type="boolean" default="false">
+  Include personal workspace grep results.
+</ParamField>
+
+### SSE event types
+
+Each event is a JSON object delivered as `data: <json>\n\n`. The following `type` values are emitted:
+
+| `type` | Description |
+|---|---|
+| `node` | A thinking-step update. Contains `id`, `kind` (`think` or `tool`), `label`, `detail`, and `status` (`active` or `done`). |
+| `answer_delta` | A streaming text chunk of the answer. Contains `text`. |
+| `answer` | Final answer event. Contains `conversation_id` and `message` (full answer envelope). |
+
+<Note>
+  The `answer_delta` events allow progressive rendering of the response. The final `answer` event always contains the complete envelope including sources and routing metadata.
+</Note>
+
+<CodeGroup>
+```bash SSE stream
+curl -N "http://localhost:8000/chat/stream?\
+message=What+calls+CALC-TAX&\
+version=payroll-2024&\
+knowledge=true&\
+scope_paths=src/tax" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /conversations
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/conversations`
+
+Return a list of all conversations owned by (or shared with) the current user.
+
+### Response
+
+<ResponseField name="conversations" type="object[]">
+  Array of conversation summaries. Each item includes `id`, `title`, `created_at`, `updated_at`, `pinned`, and `origin` (`own` or `received_share`).
+</ResponseField>
+
+<CodeGroup>
+```bash List conversations
+curl -s http://localhost:8000/conversations \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /conversations/{cid}
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/conversations/{cid}`
+
+Retrieve a single conversation including its full message history.
+
+### Path parameters
+
+<ParamField path="cid" type="integer" required>
+  Conversation ID.
+</ParamField>
+
+### Response
+
+<ResponseField name="conversation" type="object">
+  Conversation metadata: `id`, `title`, `origin`, `pinned`, `created_at`.
+</ResponseField>
+
+<ResponseField name="messages" type="object[]">
+  Ordered list of turns. Each turn contains `role` (`user` or `assistant`), `content`, and `created_at`.
+</ResponseField>
+
+<CodeGroup>
+```bash Get conversation
+curl -s http://localhost:8000/conversations/42 \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## DELETE /conversations/{cid}
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-red-100 text-red-800 font-mono">DELETE</span> `/conversations/{cid}`
+
+Delete a conversation. Both owned conversations and received-share wrapper conversations may be deleted.
+
+### Path parameters
+
+<ParamField path="cid" type="integer" required>
+  Conversation ID to delete.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="id" type="integer">
+  ID of the deleted conversation.
+</ResponseField>
+
+<CodeGroup>
+```bash Delete conversation
+curl -s -X DELETE http://localhost:8000/conversations/42 \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## PATCH /conversations/{cid}
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-yellow-100 text-yellow-800 font-mono">PATCH</span> `/conversations/{cid}`
+
+Rename a conversation. Only the owning user can rename; received-share conversations return `403`.
+
+### Path parameters
+
+<ParamField path="cid" type="integer" required>
+  Conversation ID.
+</ParamField>
+
+### Request body
+
+<ParamField body="title" type="string" required>
+  New title. Whitespace is trimmed; maximum 120 characters after trimming.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="id" type="integer">
+  Conversation ID.
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  The saved title (trimmed).
+</ResponseField>
+
+<CodeGroup>
+```bash Rename conversation
+curl -s -X PATCH http://localhost:8000/conversations/42 \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"title": "CALC-TAX impact analysis"}'
+```
+</CodeGroup>
+
+---
+
+## POST /conversations/{cid}/pin
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/conversations/{cid}/pin`
+
+Pin or unpin a conversation. Works for both owned conversations and received-share wrappers.
+
+### Path parameters
+
+<ParamField path="cid" type="integer" required>
+  Conversation ID.
+</ParamField>
+
+### Request body
+
+<ParamField body="pinned" type="boolean" default="true">
+  `true` to pin, `false` to unpin.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="id" type="integer">
+  Conversation ID.
+</ResponseField>
+
+<ResponseField name="pinned" type="boolean">
+  The new pinned state.
+</ResponseField>
+
+<CodeGroup>
+```bash Pin a conversation
+curl -s -X POST http://localhost:8000/conversations/42/pin \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"pinned": true}'
+```
+
+```bash Unpin a conversation
+curl -s -X POST http://localhost:8000/conversations/42/pin \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"pinned": false}'
+```
+</CodeGroup>

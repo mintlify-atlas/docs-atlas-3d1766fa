@@ -1,0 +1,582 @@
+---
+title: "Worlds (document folders) API endpoints"
+sidebarTitle: "Worlds"
+description: "Register, list, refresh, and delete Sherpa worlds (registered document folders). Each world maps one directory to one knowledge graph and one search index."
+---
+
+A Sherpa _world_ is a registered document folder. When you register a folder, Sherpa scans its contents, builds a document ledger, and (if an LLM is configured) extracts a knowledge graph into Neo4j and indexes documents into Elasticsearch. All world management endpoints require admin access. Destructive operations (delete, rebind) are fail-closed: they write an audit event before executing and abort if the audit write fails.
+
+---
+
+## GET /worlds
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/worlds`
+
+List all registered worlds. Admin only.
+
+### Response
+
+<ResponseField name="worlds" type="object[]">
+  Array of world records.
+  <Expandable title="world fields">
+    <ResponseField name="world_id" type="string">Internal identifier.</ResponseField>
+    <ResponseField name="label" type="string">Display name shown in the UI.</ResponseField>
+    <ResponseField name="root_path" type="string">Absolute path of the registered folder on the server.</ResponseField>
+    <ResponseField name="storage_mode" type="string">Storage mode (e.g. `managed_copy`).</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+```bash List worlds
+curl -s http://localhost:8000/worlds \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## POST /worlds
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/worlds`
+
+Register a new folder as a world and trigger an initial ingest. If the folder is already registered, Sherpa checks for changes and re-ingests only if content has changed (idempotent). Admin only.
+
+<Note>
+  Windows paths (e.g. `C:\projects\payroll`) are automatically converted to their WSL `/mnt/c/...` equivalents. Symlink roots and paths that overlap the personal workspace directory are rejected.
+</Note>
+
+### Request body
+
+<ParamField body="path" type="string" required>
+  Absolute path to the folder to register. May be a Windows path or a `/mnt/...` WSL path.
+</ParamField>
+
+<ParamField body="label" type="string">
+  Display name for the world. Defaults to the folder's base name.
+</ParamField>
+
+<ParamField body="world_id" type="string">
+  Internal identifier. Auto-generated from the label if omitted. Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="action" type="string">
+  `"registered"` for a new world, `"reran"` if the world existed and content changed, `"unchanged"` if the world existed and no changes were detected.
+</ResponseField>
+
+<ResponseField name="world" type="object">
+  World metadata (`world_id`, `label`, `root_path`, `storage_mode`).
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Ingest run status.
+</ResponseField>
+
+<ResponseField name="ledger" type="integer">
+  Number of documents in the ledger after ingest.
+</ResponseField>
+
+<ResponseField name="changed" type="boolean">
+  Whether content changed since the last ingest.
+</ResponseField>
+
+<ResponseField name="flags" type="string[]">
+  Any warning flags emitted during ingest (e.g. unsupported file types).
+</ResponseField>
+
+<ResponseField name="summary" type="object">
+  Ingest summary: `graph_nodes`, `graph_edges`, `es_chunks`, plus counts from the scan report.
+</ResponseField>
+
+<CodeGroup>
+```bash Register a world
+curl -s -X POST http://localhost:8000/worlds \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "path": "/mnt/c/projects/payroll-2024",
+    "label": "Payroll 2024"
+  }'
+```
+</CodeGroup>
+
+---
+
+## GET /worlds/{wid}/status
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/worlds/{wid}/status`
+
+Get the current ingest status and statistics for a world. Admin only.
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` if the world is accessible.
+</ResponseField>
+
+<ResponseField name="world_id" type="string">
+  World identifier.
+</ResponseField>
+
+<ResponseField name="label" type="string">
+  Display name.
+</ResponseField>
+
+<ResponseField name="root_path" type="string">
+  Registered root directory path.
+</ResponseField>
+
+<ResponseField name="last_synced_at" type="string">
+  ISO 8601 timestamp of the most recent successful sync, or `null`.
+</ResponseField>
+
+<ResponseField name="graph_nodes" type="integer">
+  Number of nodes currently in the world's knowledge graph.
+</ResponseField>
+
+<ResponseField name="graph_edges" type="integer">
+  Number of edges currently in the world's knowledge graph.
+</ResponseField>
+
+<ResponseField name="es_chunks" type="integer">
+  Number of document chunks indexed in Elasticsearch.
+</ResponseField>
+
+<CodeGroup>
+```bash Get world status
+curl -s http://localhost:8000/worlds/payroll-2024/status \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## POST /worlds/{wid}/refresh
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/worlds/{wid}/refresh`
+
+Re-ingest a world on demand. Sherpa compares the current folder contents to the last-known manifest and re-ingests only if changes are detected (change detection / live-mirror). Admin only.
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="world_id" type="string">
+  World identifier.
+</ResponseField>
+
+<ResponseField name="changed" type="boolean">
+  Whether any documents changed during this refresh.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Ingest run status.
+</ResponseField>
+
+<ResponseField name="ledger" type="integer">
+  Number of documents in the ledger after refresh.
+</ResponseField>
+
+<ResponseField name="flags" type="string[]">
+  Warning flags emitted during ingest.
+</ResponseField>
+
+<ResponseField name="summary" type="object">
+  Updated ingest summary (graph_nodes, graph_edges, es_chunks, etc.).
+</ResponseField>
+
+<ResponseField name="note" type="string">
+  Human-readable outcome message.
+</ResponseField>
+
+<CodeGroup>
+```bash Refresh a world
+curl -s -X POST http://localhost:8000/worlds/payroll-2024/refresh \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## DELETE /worlds/{wid}
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-red-100 text-red-800 font-mono">DELETE</span> `/worlds/{wid}`
+
+Permanently delete a world — removes derived data (Neo4j graph partition, Elasticsearch index, derived Markdown copies) and the registry entry. The original source folder on disk is not touched. Admin only.
+
+<Warning>
+  This operation is destructive and fail-closed. A `world.delete_requested` audit event is written before deletion begins; if the audit write fails the delete is aborted. If the Neo4j graph deletion fails, the registry row is preserved and `503` is returned.
+</Warning>
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="world_id" type="string">
+  The deleted world's identifier.
+</ResponseField>
+
+<CodeGroup>
+```bash Delete a world
+curl -s -X DELETE http://localhost:8000/worlds/payroll-2024 \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## POST /worlds/{wid}/rebind
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/worlds/{wid}/rebind`
+
+Change the root directory of an existing world. The old world is completely deleted and rebuilt from the new path. Other worlds are unaffected. Admin only.
+
+<Warning>
+  Rebind deletes all derived data for the world (graph, index, derived Markdown) and rebuilds from scratch. If the new ingest fails, the server attempts to restore the previous state.
+</Warning>
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier to rebind.
+</ParamField>
+
+### Request body
+
+<ParamField body="path" type="string" required>
+  New absolute directory path (Windows or WSL format).
+</ParamField>
+
+<ParamField body="label" type="string">
+  Optional new display label.
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="world" type="object">
+  Updated world metadata.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Ingest run status.
+</ResponseField>
+
+<ResponseField name="ledger" type="integer">
+  Number of documents after ingest.
+</ResponseField>
+
+<ResponseField name="flags" type="string[]">
+  Warning flags.
+</ResponseField>
+
+<ResponseField name="summary" type="object">
+  Updated ingest summary.
+</ResponseField>
+
+<ResponseField name="note" type="string">
+  Human-readable confirmation message.
+</ResponseField>
+
+<CodeGroup>
+```bash Rebind a world to a new path
+curl -s -X POST http://localhost:8000/worlds/payroll-2024/rebind \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"path": "/mnt/d/archive/payroll-2024", "label": "Payroll 2024 (archive)"}'
+```
+</CodeGroup>
+
+---
+
+## POST /worlds/diff
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/worlds/diff`
+
+Compare a folder's current contents against the last ingest manifest without making any changes. If the folder is not yet registered, all files appear as additions (useful for previewing a new registration). Read-only. Admin only.
+
+### Request body
+
+<ParamField body="path" type="string" required>
+  Absolute path to the folder to compare (Windows or WSL format).
+</ParamField>
+
+### Response
+
+Contains `ok`, `registered` (boolean), `world_id` (if registered), `label`, `root_path`, and diff counters (additions, deletions, modifications).
+
+<CodeGroup>
+```bash Check diff before registering
+curl -s -X POST http://localhost:8000/worlds/diff \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"path": "/mnt/c/projects/payroll-2024"}'
+```
+</CodeGroup>
+
+---
+
+## GET /worlds/{wid}/diff
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/worlds/{wid}/diff`
+
+Show changes between the current folder contents and the last ingest for a registered world. Use this before triggering a refresh to understand what would change. Read-only. Admin only.
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier.
+</ParamField>
+
+### Response
+
+Contains `ok`, `registered: true`, `world_id`, `label`, `root_path`, and diff counters.
+
+<CodeGroup>
+```bash Diff a registered world
+curl -s http://localhost:8000/worlds/payroll-2024/diff \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## POST /worlds/{wid}/extract
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/worlds/{wid}/extract`
+
+Run LLM-based knowledge extraction on a world's documents and rebuild the graph. Requires an LLM provider to be configured in settings. Uses a diff cache so re-running on unchanged documents is fast. Admin only.
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier.
+</ParamField>
+
+### Request body
+
+<ParamField body="scope_paths" type="string[]">
+  Restrict extraction to specific subfolder prefixes. Omit to extract the entire world.
+</ParamField>
+
+### Response
+
+Returns `ok`, extraction status, `graph_nodes`, `graph_edges`, and a full `summary` object.
+
+<CodeGroup>
+```bash Run graph extraction
+curl -s -X POST http://localhost:8000/worlds/payroll-2024/extract \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"scope_paths": ["src/tax"]}'
+```
+</CodeGroup>
+
+---
+
+## POST /worlds/{wid}/concepts/propose
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/worlds/{wid}/concepts/propose`
+
+Ask the AI to propose business-term ↔ code-item mappings (concept bridges) for human review. Only proposals backed by real `DataItem` nodes in the graph are returned. No graph changes are made until concepts are confirmed. Admin only.
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier.
+</ParamField>
+
+### Request body
+
+<ParamField body="scope_paths" type="string[]">
+  Restrict proposals to a specific subfolder. Omit for the entire world.
+</ParamField>
+
+### Response
+
+Returns `ok` and a `proposals` list with suggested concept mappings awaiting human approval.
+
+<CodeGroup>
+```bash Propose concept bridges
+curl -s -X POST http://localhost:8000/worlds/payroll-2024/concepts/propose \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{}'
+```
+</CodeGroup>
+
+---
+
+## POST /worlds/{wid}/concepts/confirm
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/worlds/{wid}/concepts/confirm`
+
+Persist approved concept proposals to `concepts.json` and rebuild the graph to activate the concept bridges. Admin only.
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier.
+</ParamField>
+
+### Request body
+
+<ParamField body="accepted" type="object[]" default="[]">
+  The subset of proposals (from `POST /worlds/{wid}/concepts/propose`) that the reviewer has approved.
+</ParamField>
+
+### Response
+
+Returns `ok`, the number of accepted concepts written, updated `graph_nodes`, `graph_edges`, and a full `summary`.
+
+<CodeGroup>
+```bash Confirm concept proposals
+curl -s -X POST http://localhost:8000/worlds/payroll-2024/concepts/confirm \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"accepted": [{"parameter": "Tax Rate", "realized_by": {"parent": "CALCTAX", "name": "WS-TAX-RATE"}}]}'
+```
+</CodeGroup>
+
+---
+
+## POST /worlds/{wid}/concepts/disable
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/worlds/{wid}/concepts/disable`
+
+Add an incorrect auto-generated concept bridge to the deny list and rebuild the graph. Once disabled, the bridge will not reappear on future re-ingests. Admin only.
+
+### Path parameters
+
+<ParamField path="wid" type="string" required>
+  World identifier.
+</ParamField>
+
+### Request body
+
+<ParamField body="parameter" type="string" required>
+  The business-term label to disable (e.g. `"消費税率"`).
+</ParamField>
+
+<ParamField body="realized_by" type="object" required>
+  The code-item node to disassociate. Must contain `parent` (module/copybook name) and `name` (data item name).
+</ParamField>
+
+### Response
+
+Returns `ok`, the disabled entry, updated `graph_nodes`, `graph_edges`, and a full `summary`.
+
+<CodeGroup>
+```bash Disable a concept bridge
+curl -s -X POST http://localhost:8000/worlds/payroll-2024/concepts/disable \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"parameter": "Tax Rate", "realized_by": {"parent": "CALCTAX", "name": "WS-WRONG-RATE"}}'
+```
+</CodeGroup>
+
+---
+
+## GET /ingest/runs
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/ingest/runs`
+
+List the ingest run history, optionally filtered by world. Admin only.
+
+### Query parameters
+
+<ParamField query="version" type="string">
+  World identifier to filter by. Omit to list runs for all worlds.
+</ParamField>
+
+### Response
+
+<ResponseField name="version" type="string | null">
+  Filter applied, or `null` for all worlds.
+</ResponseField>
+
+<ResponseField name="runs" type="object[]">
+  List of ingest run records. Each run includes `world_id`, `status`, `created_at`, `ledger`, and `flags`.
+</ResponseField>
+
+<CodeGroup>
+```bash List ingest runs for a world
+curl -s "http://localhost:8000/ingest/runs?version=payroll-2024" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## POST /ingest/rerun
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/ingest/rerun`
+
+Force a full clean rebuild of a world's ledger and knowledge graph, ignoring the change-detection manifest. Use this to recover from a corrupted state. Admin only.
+
+### Request body
+
+<ParamField body="version" type="string" default="v1">
+  World identifier to rebuild.
+</ParamField>
+
+### Response
+
+<ResponseField name="version" type="string">
+  World identifier.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Ingest run outcome.
+</ResponseField>
+
+<ResponseField name="ledger" type="integer">
+  Number of documents after rebuild.
+</ResponseField>
+
+<ResponseField name="flags" type="string[]">
+  Warning flags emitted during the run.
+</ResponseField>
+
+<ResponseField name="note" type="string">
+  Confirmation message.
+</ResponseField>
+
+<CodeGroup>
+```bash Force full re-ingest
+curl -s -X POST http://localhost:8000/ingest/rerun \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{"version": "payroll-2024"}'
+```
+</CodeGroup>

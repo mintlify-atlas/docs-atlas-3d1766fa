@@ -1,0 +1,184 @@
+---
+title: "Personal workspace API endpoints"
+sidebarTitle: "Workspace"
+description: "Upload, list, delete, and search files in your personal Sherpa workspace. Files are grep-only and never indexed in the shared knowledge base."
+---
+
+Every Sherpa user has a personal workspace — a private file area that lives at `data/users/{uid}/workspace/files/` on the server. You can upload plain-text files (COBOL sources, Markdown notes, CSV exports, SQL scripts, and more), search them with a full-text grep, and delete them when no longer needed. Personal workspace files are completely isolated from the shared knowledge base: they are never indexed in Elasticsearch or Neo4j, never appear in other users' search results, and are identified only by `rel_path` (never their physical path on disk). When `personal: true` is passed to the chat endpoint, grep hits from your workspace are merged into the answer sources under a distinct "personal files" label.
+
+---
+
+## GET /workspace/files
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/workspace/files`
+
+List all files currently in the authenticated user's personal workspace.
+
+### Response
+
+<ResponseField name="files" type="object[]">
+  Array of workspace file records.
+  <Expandable title="file fields">
+    <ResponseField name="id" type="integer">Unique ledger ID for this file.</ResponseField>
+    <ResponseField name="rel_path" type="string">Filename within the workspace (safe characters only; no path separators).</ResponseField>
+    <ResponseField name="size_bytes" type="integer">File size in bytes.</ResponseField>
+    <ResponseField name="created_at" type="string">ISO 8601 timestamp when the file was uploaded.</ResponseField>
+    <ResponseField name="expires_at" type="string | null">ISO 8601 expiry timestamp, or `null` for files with no TTL. Default TTL is 90 days (configurable via `SHERPA_WORKSPACE_TTL_DAYS`).</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+```bash List workspace files
+curl -s http://localhost:8000/workspace/files \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## POST /workspace/files
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/workspace/files`
+
+Upload a file to the authenticated user's personal workspace. Uploading a file with the same name as an existing file overwrites it (upsert). The file is never indexed in the shared knowledge base.
+
+### Validation rules
+
+- **Filename**: must match `^[A-Za-z0-9][A-Za-z0-9._\-() ]{0,127}$` (path separators and control characters are rejected).
+- **Extension**: must be one of the allowed set (see below).
+- **Size**: must not exceed 10 MB (configurable via `SHERPA_WORKSPACE_MAX_BYTES`). Returns `413` if exceeded.
+
+### Allowed extensions
+
+`.txt` `.md` `.markdown` `.csv` `.tsv` `.json` `.yaml` `.yml` `.cbl` `.cob` `.cobol` `.cpy` `.copybook` `.jcl` `.sql` `.py` `.sh` `.bat`
+
+<Note>
+  The allowed extension set is also the grep-search set. Every file you can upload can be searched. Binary files are not accepted.
+</Note>
+
+### Request
+
+Multipart form upload with a single `file` field.
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="id" type="integer">
+  Ledger ID of the uploaded (or replaced) file.
+</ResponseField>
+
+<ResponseField name="rel_path" type="string">
+  Stored filename.
+</ResponseField>
+
+<ResponseField name="size_bytes" type="integer">
+  File size in bytes.
+</ResponseField>
+
+<ResponseField name="sha256" type="string">
+  SHA-256 hex digest of the uploaded content.
+</ResponseField>
+
+<CodeGroup>
+```bash Upload a COBOL copybook
+curl -s -X POST http://localhost:8000/workspace/files \
+  -b "sherpa_session=<token>" \
+  -F "file=@TAXRATE.cpy"
+```
+
+```bash Upload a Markdown note
+curl -s -X POST http://localhost:8000/workspace/files \
+  -b "sherpa_session=<token>" \
+  -F "file=@analysis-notes.md"
+```
+</CodeGroup>
+
+---
+
+## DELETE /workspace/files/{file_id}
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-red-100 text-red-800 font-mono">DELETE</span> `/workspace/files/{file_id}`
+
+Delete a file from the authenticated user's personal workspace. Removes both the ledger record and the physical file. Only the file's owner can delete it.
+
+### Path parameters
+
+<ParamField path="file_id" type="integer" required>
+  Ledger ID of the file to delete (from `GET /workspace/files` or the `POST /workspace/files` response).
+</ParamField>
+
+### Response
+
+<ResponseField name="ok" type="boolean">
+  `true` on success.
+</ResponseField>
+
+<ResponseField name="id" type="integer">
+  ID of the deleted file.
+</ResponseField>
+
+<ResponseField name="rel_path" type="string">
+  Filename that was deleted.
+</ResponseField>
+
+<CodeGroup>
+```bash Delete a workspace file
+curl -s -X DELETE http://localhost:8000/workspace/files/7 \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /workspace/search
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/workspace/search`
+
+Full-text grep across the authenticated user's personal workspace files. The search is case-insensitive and scoped exclusively to files with `status='uploaded'` in the user's own ledger — no shared knowledge base content is included.
+
+Results are capped at 50 hits. Each hit includes two lines of surrounding context.
+
+<Warning>
+  Search results come from personal workspace files only. They are labelled `"個人ファイル内ヒット"` (personal file hits) to distinguish them from shared knowledge base citations.
+</Warning>
+
+### Query parameters
+
+<ParamField query="q" type="string" required>
+  Search string. Minimum length 1 character. Whitespace-only strings return `422`. Matching is case-insensitive substring search.
+</ParamField>
+
+### Response
+
+<ResponseField name="query" type="string">
+  The trimmed search string that was executed.
+</ResponseField>
+
+<ResponseField name="source" type="string">
+  Always `"個人ファイル内ヒット"` (personal file hits).
+</ResponseField>
+
+<ResponseField name="hits" type="object[]">
+  Search results, up to 50 entries.
+  <Expandable title="hit fields">
+    <ResponseField name="rel_path" type="string">Filename within the workspace where the match was found.</ResponseField>
+    <ResponseField name="line" type="integer">1-based line number of the match.</ResponseField>
+    <ResponseField name="text" type="string">The matching line plus up to two lines of surrounding context, trimmed.</ResponseField>
+    <ResponseField name="match" type="string">The query string that produced this hit.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<CodeGroup>
+```bash Search workspace files
+curl -s "http://localhost:8000/workspace/search?q=TAXRATE" \
+  -b "sherpa_session=<token>"
+```
+
+```bash Search for a SQL keyword
+curl -s "http://localhost:8000/workspace/search?q=SELECT+FROM+payroll" \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>

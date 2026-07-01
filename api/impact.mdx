@@ -1,0 +1,180 @@
+---
+title: "Impact analysis API endpoints"
+sidebarTitle: "Impact"
+description: "POST /impact/run to start an impact analysis from a graph node. GET /impact/{aid} to retrieve results, GET /impact/{aid}/export.xlsx to download as Excel."
+---
+
+Impact analysis traces which modules, copybooks, data items, batch jobs, and other artefacts are affected when a given knowledge-graph node changes. You supply a starting term (a graph node name, an alias, or a business-rule label), and Sherpa resolves it against the world's Neo4j graph, traverses impact relationships up to eight hops, and returns a structured list of affected items with judgements, evidence, and traversal paths. Results can be exported to Excel for offline review.
+
+---
+
+## POST /impact/run
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-green-100 text-green-800 font-mono">POST</span> `/impact/run`
+
+Resolve a starting node in the knowledge graph and compute all items that depend on it. The analysis runs synchronously and the result is stored in memory under the returned `analysis_id`.
+
+### Request body
+
+<ParamField body="start" type="string" required>
+  The name of the graph node to use as the impact origin — a data item, module name, business rule label, or any alias recognised by the world's alias map.
+</ParamField>
+
+<ParamField body="version" type="string" default="v1">
+  World identifier (the registered document folder). Must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+</ParamField>
+
+<ParamField body="include_deprecated" type="boolean" default="false">
+  When `false` (default), deprecated and hidden-candidate nodes and relationships are excluded from the traversal. Set to `true` to include them.
+</ParamField>
+
+<ParamField body="scope_paths" type="string[]" default="[]">
+  Restrict the traversal to subfolders whose paths start with one of these prefixes. An empty list searches the entire world. Unknown prefixes return `422`.
+</ParamField>
+
+### Response
+
+<ResponseField name="analysis_id" type="integer">
+  Unique ID for this analysis result. Use it with `GET /impact/{aid}` and `GET /impact/{aid}/export.xlsx`.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Always `"done"` for a successful synchronous run.
+</ResponseField>
+
+<ResponseField name="count" type="integer">
+  Total number of affected items found.
+</ResponseField>
+
+<ResponseField name="sure" type="integer">
+  Number of items with a `"sure"` judgement (all graph edges are statically extracted).
+</ResponseField>
+
+<ResponseField name="review" type="integer">
+  Number of items with a `"review"` judgement (at least one LLM-extracted edge in the path).
+</ResponseField>
+
+<ResponseField name="presumed" type="integer">
+  Number of items inferred via full-text search when no direct graph path was found (`judgement: "presumed"`).
+</ResponseField>
+
+<CodeGroup>
+```bash Run impact analysis
+curl -s -X POST http://localhost:8000/impact/run \
+  -H "Content-Type: application/json" \
+  -b "sherpa_session=<token>" \
+  -d '{
+    "start": "CALC-TAX",
+    "version": "payroll-2024",
+    "include_deprecated": false,
+    "scope_paths": ["src/tax"]
+  }'
+```
+</CodeGroup>
+
+---
+
+## GET /impact/{aid}
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/impact/{aid}`
+
+Retrieve the full result of a previously run impact analysis. Results are held in memory for the lifetime of the server process.
+
+### Path parameters
+
+<ParamField path="aid" type="integer" required>
+  Analysis ID returned by `POST /impact/run`.
+</ParamField>
+
+### Response
+
+<ResponseField name="type" type="string">
+  Always `"impact"`.
+</ResponseField>
+
+<ResponseField name="world_id" type="string">
+  The world the analysis was run against.
+</ResponseField>
+
+<ResponseField name="start" type="string">
+  The starting node name as supplied to the request.
+</ResponseField>
+
+<ResponseField name="include_deprecated" type="boolean">
+  Whether deprecated nodes were included.
+</ResponseField>
+
+<ResponseField name="scope_prefixes" type="string[]">
+  The normalised scope prefix list used during traversal.
+</ResponseField>
+
+<ResponseField name="starts" type="object[]">
+  The resolved starting nodes in the graph.
+  <Expandable title="starts fields">
+    <ResponseField name="canonical_id" type="string">Graph canonical identifier for this node.</ResponseField>
+    <ResponseField name="name" type="string">Node display name.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="items" type="object[]">
+  Sorted list of impacted artefacts. Items with `judgement: "sure"` come first, then sorted by `category` and `name`.
+  <Expandable title="item fields">
+    <ResponseField name="name" type="string">Name of the affected node.</ResponseField>
+    <ResponseField name="label" type="string">Ontology type label (e.g. `Module`, `Copybook`, `DataItem`, `Batch`).</ResponseField>
+    <ResponseField name="category" type="string">Human-readable category derived from the label.</ResponseField>
+    <ResponseField name="judgement" type="string">`"sure"` when every edge in the path is statically extracted; `"review"` when at least one LLM-extracted edge is present; `"presumed"` for full-text inferred items.</ResponseField>
+    <ResponseField name="status" type="string">Node status in the graph: `active`, `deprecated`, or `hidden_candidate`.</ResponseField>
+    <ResponseField name="extraction_method" type="string">`"static"` or `"llm"`.</ResponseField>
+    <ResponseField name="path" type="string">File path of the document where this node was defined (world-root relative).</ResponseField>
+    <ResponseField name="top_scope" type="string">Top-level folder (scope) that owns this node.</ResponseField>
+    <ResponseField name="trace" type="string[]">Ordered list of node names forming the impact path from this item back to the start node.</ResponseField>
+    <ResponseField name="evidence" type="object[]">
+      Graph edge evidence records linking the path.
+      <Expandable title="evidence fields">
+        <ResponseField name="type" type="string">Relationship type (e.g. `INVOKES`, `COPIES`).</ResponseField>
+        <ResponseField name="doc" type="string">Source document relative path where this relationship was found.</ResponseField>
+        <ResponseField name="line" type="integer">Line number within that document.</ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="presumed" type="object[]">
+  Items inferred via full-text co-occurrence when no direct graph path was found. Same shape as `items`, always with `judgement: "presumed"`.
+</ResponseField>
+
+<CodeGroup>
+```bash Get analysis result
+curl -s http://localhost:8000/impact/1 \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>
+
+---
+
+## GET /impact/{aid}/export.xlsx
+
+<span className="px-2 py-1 rounded text-sm font-semibold bg-blue-100 text-blue-800 font-mono">GET</span> `/impact/{aid}/export.xlsx`
+
+Download the impact analysis as an Excel workbook. The file is generated in the current user's personal workspace `outputs/` directory and served as a file attachment. This action is recorded in the audit log.
+
+### Path parameters
+
+<ParamField path="aid" type="integer" required>
+  Analysis ID returned by `POST /impact/run`.
+</ParamField>
+
+### Response
+
+Binary Excel file (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`) with a `Content-Disposition: attachment; filename="impact_<aid>.xlsx"` header.
+
+<Warning>
+  Analysis results are stored in memory only. If the server restarts, previously issued `analysis_id` values will no longer be resolvable and return `404`.
+</Warning>
+
+<CodeGroup>
+```bash Download Excel export
+curl -s -OJ http://localhost:8000/impact/1/export.xlsx \
+  -b "sherpa_session=<token>"
+```
+</CodeGroup>

@@ -1,47 +1,252 @@
 ---
-title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+title: "Get started with Sherpa in 5 minutes"
+sidebarTitle: "Quickstart"
+description: "Install Sherpa, start the stores, register a document folder, and send your first chat query — all in under five minutes on Linux or WSL2."
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
-
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
+This guide walks you through cloning Sherpa, starting the backing stores, registering a document folder as a knowledge base, and sending your first question. Everything runs locally on Linux or WSL2. The whole process takes about five minutes on a machine where Python 3 and Docker are already installed.
 
 ## Prerequisites
 
-Before you begin, you must have:
+Before you start, make sure the following are available on your machine:
 
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
+| Requirement | Check | Notes |
+|-------------|-------|-------|
+| **Python 3** | `python3 --version` | Includes `python3-venv` and `python3-pip` |
+| **Docker Engine + Docker Compose** | `docker --version` and `docker compose version` | Docker Desktop works too — start the app first |
 
-## Get started
+<Tip>
+  On Ubuntu or WSL2, if Docker is not yet installed, run the helper script that ships with Sherpa:
+
+  ```bash
+  make install-docker
+  ```
+
+  This installs Docker Engine using the official script. You will be prompted for your `sudo` password once.
+</Tip>
+
+## Setup and first query
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+  <Step title="Clone the repository">
+    Clone the Sherpa repository and enter the project directory:
 
     ```bash
-    npm install your-package
+    git clone <repository-url>
+    cd Sherpa
+    ```
+
+    Alternatively, if you downloaded a release tarball from the GitHub Releases page:
+
+    ```bash
+    tar xzf sherpa-vX.Y.Z.tar.gz
+    cd sherpa-vX.Y.Z
     ```
   </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+
+  <Step title="Start Sherpa">
+    Run the single startup script:
 
     ```bash
-    your-cli init
+    ./scripts/start.sh
     ```
+
+    You can also use the Makefile alias:
+
+    ```bash
+    make start
+    ```
+
+    On the first run, `start.sh` does the following in order:
+
+    1. Creates a Python virtual environment at `.venv/`
+    2. Installs all Python dependencies from `requirements.txt`
+    3. Starts the Docker containers for PostgreSQL, Neo4j, and Elasticsearch (`docker compose up -d`)
+    4. Runs `scripts/bootstrap.sh` to create required local directories and prepare the `.env` file
+    5. Launches the FastAPI application on port `8000`
+
+    If `OPENAI_API_KEY` in your `.env` is unset or still set to the placeholder `sk-REPLACE_ME`, the script prints an advisory message but does **not** block startup. You can still use the chat UI with the "No AI" or "Local LLM (Ollama)" model options.
+
+    <Info>
+      To use a different port, prefix the command with the `SHERPA_PORT` variable:
+
+      ```bash
+      SHERPA_PORT=8010 ./scripts/start.sh
+      ```
+
+      The chat UI will then be at `http://127.0.0.1:8010/ui/chat.html`.
+    </Info>
   </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
 
-    ```bash
-    your-cli start
+  <Step title="Open the chat UI">
+    Once the terminal shows the startup URL, open your browser and navigate to:
+
     ```
+    http://127.0.0.1:8000/ui/chat.html
+    ```
+
+    Without authentication enabled (the default for local use), you are automatically logged in as the `admin` user. No separate login step is required.
+  </Step>
+
+  <Step title="Register a document folder">
+    Before you can search, you need to register a local folder as a **world** (Sherpa's term for a knowledge base).
+
+    1. In the UI, navigate to the **Ingest** screen (look for the folder / ingest icon in the sidebar).
+    2. Enter a name for your world (e.g. `my-project`).
+    3. Enter the absolute path to the folder on your local machine that contains the documents you want to index (e.g. `/home/you/projects/my-project/docs`).
+    4. Click **Register**.
+
+    Sherpa records the folder path and assigns it a `world_id`. The folder itself is not copied — Sherpa reads from it in place.
+
+    <Note>
+      Each registered folder is exactly one world: one Neo4j graph and one Elasticsearch index. If you have multiple independent projects, register each as a separate world.
+    </Note>
+  </Step>
+
+  <Step title="Run the first ingest">
+    After registering the folder, trigger the initial ingest:
+
+    1. Select the world you just registered.
+    2. Click **Run ingest** (or **Start ingestion**).
+
+    Sherpa scans the folder, converts Office/Word/Excel files to Markdown, runs static analysis on any source files (COBOL, JCL), and calls the configured AI provider to extract semantic relationships. Progress is shown in the UI. For a small folder this takes seconds; for thousands of files it may take several minutes.
+
+    When ingest completes, the world status changes to **Ready**.
+
+    <Tip>
+      Re-ingest any time the folder contents change. Updated files are replaced, deleted files are removed, and new files are added. There is no separate "publish" step.
+    </Tip>
+  </Step>
+
+  <Step title="Ask your first question">
+    Return to the **Chat** screen (`http://127.0.0.1:8000/ui/chat.html`).
+
+    1. In the model/settings bar, make sure **Knowledge retrieval** (ナレッジ参照) is toggled **on**. This instructs Sherpa to search the knowledge base and attach citations.
+    2. Select your world from the world/scope selector.
+    3. Type a question in the input box, for example:
+
+       ```
+       What is affected if we change the consumption tax rate?
+       ```
+
+    4. Press **Enter** (or click Send).
+
+    Sherpa selects the impact analysis lens, traverses the Neo4j graph from the relevant starting nodes, and returns a ranked list of affected components with traversal paths and citations. Each citation includes a download link to the original source file.
+
+    <Note>
+      If Knowledge retrieval is **off**, Sherpa answers using the AI model's general knowledge only — no documents are searched and no citations are attached. Toggle it on whenever you want answers grounded in your registered folders.
+    </Note>
   </Step>
 </Steps>
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+## Stopping and cleaning up
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
-</Tip>
+To stop the FastAPI application, press `Ctrl+C` in the terminal where `start.sh` is running.
+
+To also stop the Docker stores (PostgreSQL, Neo4j, Elasticsearch):
+
+```bash
+make stop
+```
+
+To stop the stores **and permanently delete all data volumes** (useful when you want a completely clean slate):
+
+```bash
+make nuke
+```
+
+<Warning>
+  `make nuke` runs `docker compose down -v`, which removes all Docker volumes. All indexed knowledge, graph data, and PostgreSQL records are permanently deleted. Use with caution.
+</Warning>
+
+To check the current state of the stores at any time:
+
+```bash
+make status
+```
+
+To tail the store logs:
+
+```bash
+make logs
+```
+
+## Troubleshooting
+
+<Accordion title="'Python3 not found' error on startup">
+  Python 3 is not installed or not on your `PATH`. On Ubuntu / WSL2, install it with:
+
+  ```bash
+  sudo apt update && sudo apt install -y python3 python3-venv python3-pip
+  ```
+
+  Confirm the installation:
+
+  ```bash
+  python3 --version
+  ```
+
+  Then re-run `./scripts/start.sh`.
+</Accordion>
+
+<Accordion title="'Docker not found' or 'Docker Compose unavailable' error">
+  Docker Engine is not installed, or the Docker daemon is not running.
+
+  On Ubuntu / WSL2, install Docker with the helper script:
+
+  ```bash
+  make install-docker
+  ```
+
+  If you are using Docker Desktop, make sure the application is **open and running** before executing `start.sh`. Confirm both Docker and Compose are available:
+
+  ```bash
+  docker --version
+  docker compose version
+  ```
+</Accordion>
+
+<Accordion title="Port 8000 is already in use">
+  Another process is listening on port 8000. Either stop that process, or start Sherpa on a different port:
+
+  ```bash
+  SHERPA_PORT=8010 ./scripts/start.sh
+  ```
+
+  Then open the UI at `http://127.0.0.1:8010/ui/chat.html` instead.
+</Accordion>
+
+<Accordion title="Startup is stuck at 'waiting for stores...'">
+  The Docker stores (PostgreSQL, Neo4j, or Elasticsearch) are still starting up, or Docker is not running. On first run, Docker needs to pull the container images, which can take a few minutes depending on your internet connection.
+
+  Check the container status:
+
+  ```bash
+  make status
+  ```
+
+  Stream the container logs to see what is happening:
+
+  ```bash
+  make logs
+  ```
+
+  If Docker is not running at all, start Docker Desktop or the Docker daemon, then re-run `./scripts/start.sh`.
+</Accordion>
+
+<Accordion title="The UI loads but AI answers are not appearing, or quality is very low">
+  The most likely cause is that `OPENAI_API_KEY` is not configured. Open `.env` (copy from `.env.example` if it does not exist yet) and set a real key:
+
+  ```bash
+  # .env
+  OPENAI_API_KEY=sk-...your-actual-key-here...
+  ```
+
+  Save the file and restart Sherpa with `./scripts/start.sh`.
+
+  If you do not have an OpenAI key, you can still explore the UI:
+  - Select **"No AI" (簡易)** in the model picker to see search results without an AI summary.
+  - Select **"Local LLM (Ollama)"** if you have Ollama running locally (set `OLLAMA_URL` in `.env`).
+
+  To get answers grounded in your registered documents, make sure the **Knowledge retrieval** (ナレッジ参照) toggle is turned **on** in the chat interface.
+</Accordion>

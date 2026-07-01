@@ -1,0 +1,132 @@
+{
+  "projectType": "saas",
+  "projectName": "Sherpa",
+  "projectDescription": "An agentic RAG platform that lets teams register internal document folders and query them via chat for impact analysis, troubleshooting, and spec lookups — with cited, downloadable sources.",
+  "theme": "luma",
+  "primaryColor": "#4F6BED",
+  "lightColor": "#EEF1FD",
+  "darkColor": "#1E2A6E",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Guide",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "concepts"
+            ]
+          },
+          {
+            "group": "Using Sherpa",
+            "pages": [
+              "guide/chat",
+              "guide/scope-and-ai",
+              "guide/workspace",
+              "guide/sharing"
+            ]
+          },
+          {
+            "group": "Administration",
+            "pages": [
+              "admin/ingest",
+              "admin/graph-and-search",
+              "admin/users-and-audit"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "ops/architecture",
+              "ops/deploy",
+              "ops/configuration"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/chat",
+              "api/impact",
+              "api/documents",
+              "api/worlds",
+              "api/graph",
+              "api/workspace",
+              "api/admin"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Agentic RAG over internal document folders (design docs, COBOL/JCL, Office files, Markdown)",
+    "Three analysis lenses: impact analysis, troubleshooting, and spec Q&A",
+    "Knowledge graph (Neo4j) with visual exploration and natural-language graph queries",
+    "Full-text search via Elasticsearch (BM25) plus raw grep on source files",
+    "AI-agent backbone: Codex (gpt-5.5), OpenAI, Gemini, and Ollama — user-switchable",
+    "Cited answers with one-click original-file download (Office binaries, COBOL source, etc.)",
+    "Personal workspace: per-user file upload + grep, isolated from shared RAG index",
+    "Conversation sharing with invite lists, expiry, and sanitized-snapshot support",
+    "Role-based auth (admin/user), session cookies, hash-chain tamper-evident audit log",
+    "Directory-mirror ingest model: registered folder = one world; changes are reflected on re-ingest",
+    "Scope/range filtering: any subfolder prefix narrows search, impact traversal, and citations",
+    "Codex authoring sandbox: AI writes Office files into personal workspace with permission-profile isolation"
+  ],
+  "publicApiSurface": [
+    "POST /auth/login — password login, issues session cookie",
+    "GET /auth/me — current user info",
+    "POST /auth/logout — revoke session",
+    "POST /chat — chat message with optional knowledge retrieval and scope_paths",
+    "GET /chat/stream — SSE streaming chat response",
+    "GET /conversations — list conversations",
+    "GET /conversations/{id} — load conversation",
+    "DELETE /conversations/{id} — delete conversation",
+    "PATCH /conversations/{id} — rename conversation",
+    "POST /conversations/{cid}/shares — create share link with invitees and expiry",
+    "GET /share/conversations/{token} — accept shared conversation",
+    "POST /conversation-shares/{share_id}/revoke — revoke share",
+    "GET /workspace/files — list personal workspace files",
+    "POST /workspace/files — upload file to personal workspace",
+    "DELETE /workspace/files/{id} — delete workspace file",
+    "GET /workspace/search?q= — grep personal workspace",
+    "POST /impact/run — run impact analysis {start, version, scope_paths}",
+    "GET /impact/{aid} — get impact analysis result",
+    "GET /impact/{aid}/export.xlsx — export impact result as Excel",
+    "GET /scopes?version= — list folder scopes for a world",
+    "GET /documents?version= — document ledger",
+    "GET /documents/download?world=&rel= — download original file",
+    "GET /graph?version= — knowledge graph nodes/edges",
+    "GET /graph/facets — graph vocabulary (labels, relationship types)",
+    "GET /graph/search?version= — graph search by type or attribute",
+    "POST /graph/ask — natural-language graph query",
+    "GET /worlds — list registered worlds",
+    "POST /worlds — register a document folder as a world",
+    "POST /worlds/{wid}/refresh — re-ingest a world",
+    "DELETE /worlds/{wid} — delete a world",
+    "GET /admin/es/search — full-text ES search (admin)",
+    "GET /admin/users — list users (admin)",
+    "POST /admin/users — create user (admin)",
+    "PATCH /admin/users/{uid} — update/disable user (admin)",
+    "GET /admin/audit — audit log (admin)",
+    "GET /admin/audit/verify — verify audit hash-chain (admin)",
+    "GET /ingest/runs?version= — ingest run history",
+    "POST /ingest/rerun — re-run ingest for a world",
+    "GET /settings — current AI settings",
+    "PUT /settings — update AI provider/model/key settings",
+    "GET /healthz — health check"
+  ]
+}
